@@ -14,6 +14,8 @@ from tap_attio.tap import TapAttio
 SAMPLE_CONFIG = {
     "access_token": "placeholder",
 }
+ORIGINAL_STREAMS = ("companies", "deals", "people")
+ALL_STREAMS = (*ORIGINAL_STREAMS, "users", "workspaces")
 
 # The SDK's connection test makes live HTTP calls.
 _STANDARD_TESTS = [
@@ -43,10 +45,39 @@ def make_response(request, payload, status=200):
     ("base_url_config", "expected_host"),
     [({}, "api.attio.com"), ({"api_base_url": "https://attio.example/v2/"}, "attio.example")],
 )
-def test_full_refresh_emits_paginated_records(monkeypatch, capsys, base_url_config, expected_host):
-    """Run all three streams through the SDK and inspect the Singer output."""
-    attributes = {"custom_field": [{"attribute_type": "text", "value": "Example"}]}
-    paths = {f"/v2/objects/{name}/records/query": name for name in ("companies", "deals", "people")}
+@pytest.mark.parametrize(
+    "catalog_streams",
+    [ORIGINAL_STREAMS, ALL_STREAMS],
+    ids=["existing-catalog", "all-streams"],
+)
+def test_full_refresh_emits_paginated_records(
+    monkeypatch, capsys, base_url_config, expected_host, catalog_streams
+):
+    """Check extraction and selection with current and older catalogs."""
+    default_values = {"custom_field": [{"attribute_type": "text", "value": "Example"}]}
+    stream_values = {
+        "users": {
+            "user_id": [{"attribute_type": "text", "value": "product-user"}],
+            "person": [
+                {
+                    "attribute_type": "record-reference",
+                    "target_object": "people",
+                    "target_record_id": "people-0",
+                },
+            ],
+        },
+        "workspaces": {
+            "workspace_id": [{"attribute_type": "text", "value": "product-workspace"}],
+            "company": [
+                {
+                    "attribute_type": "record-reference",
+                    "target_object": "companies",
+                    "target_record_id": "companies-0",
+                },
+            ],
+        },
+    }
+    paths = {f"/v2/objects/{name}/records/query": name for name in catalog_streams}
     offsets = {name: [] for name in paths.values()}
     monkeypatch.setattr(AttioStream, "page_size", 2)
 
@@ -70,21 +101,26 @@ def test_full_refresh_emits_paginated_records(monkeypatch, capsys, base_url_conf
                 },
                 "created_at": "2022-11-21T13:22:49.061281000Z",
                 "web_url": f"https://app.attio.com/example/{stream}/{index}",
-                "values": attributes,
+                "values": stream_values.get(stream, default_values),
             }
             for index in range(offset, min(offset + 2, 3))
         ]
         return make_response(request, {"data": rows})
 
     monkeypatch.setattr(requests.Session, "send", send)
-    tap = TapAttio(
-        config={
-            **SAMPLE_CONFIG,
-            "start_date": "2026-01-01T00:00:00Z",
-            "api_url": "https://hotglue.example/v2/entity/auth",
-            **base_url_config,
-        }
-    )
+    config = {
+        **SAMPLE_CONFIG,
+        "start_date": "2026-01-01T00:00:00Z",
+        "api_url": "https://hotglue.example/v2/entity/auth",
+        **base_url_config,
+    }
+    catalog = TapAttio(config=config).catalog_dict
+    assert {entry["tap_stream_id"] for entry in catalog["streams"]} == set(ALL_STREAMS)
+    catalog["streams"] = [
+        entry for entry in catalog["streams"] if entry["tap_stream_id"] in catalog_streams
+    ]
+
+    tap = TapAttio(config=config, catalog=catalog)
     tap.sync_all()
 
     messages = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
@@ -99,7 +135,7 @@ def test_full_refresh_emits_paginated_records(monkeypatch, capsys, base_url_conf
         for row in records:
             assert row["workspace_id"] == "workspace-id"
             assert row["object_id"] == f"{name}-id"
-            assert row["values"] == attributes
+            assert row["values"] == stream_values.get(name, default_values)
 
 
 @pytest.mark.parametrize(

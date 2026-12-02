@@ -9,14 +9,19 @@ Hotglue Singer tap for extracting CRM records from Attio.
 | `companies` | `POST /v2/objects/companies/records/query` | `id` | Full table |
 | `people` | `POST /v2/objects/people/records/query` | `id` | Full table |
 | `deals` | `POST /v2/objects/deals/records/query` | `id` | Full table |
+| `users` | `POST /v2/objects/users/records/query` | `id` | Full table |
+| `workspaces` | `POST /v2/objects/workspaces/records/query` | `id` | Full table |
 
 The tap emits Attio's `record_id` as `id` and preserves `workspace_id`,
 `object_id`, and `values`. The `values` object includes both standard and custom
-attributes on the selected object.
+attributes on the selected object. For `workspaces`, the top-level
+`workspace_id` identifies the Attio workspace. The ID of the workspace record
+in your product data is in `values.workspace_id`.
 
-All three streams reread the full object on each sync to capture edits. Requests
-use `limit` and `offset` to page through 500 records at a time. Enable the
-standard Deals object in Attio before selecting `deals`.
+All streams reread the full object on each sync to capture edits. Requests use
+`limit` and `offset` to page through 500 records at a time. Enable Deals, Users,
+or Workspaces in Attio before selecting the corresponding stream. Attio's Free
+plan allows one of those objects alongside Companies and People.
 
 ## Installation
 
@@ -55,7 +60,8 @@ mkdir -p .secrets
 .venv/bin/tap-attio --config=ENV --discover > .secrets/catalog.json
 ```
 
-Select the streams and fields you need in the catalog, then run the sync.
+Select the streams and fields you need in the catalog. Select Deals, Users, or
+Workspaces only if the corresponding object is enabled. Then run the sync.
 
 ```bash
 .venv/bin/tap-attio --config=ENV --catalog .secrets/catalog.json > .secrets/data.singer

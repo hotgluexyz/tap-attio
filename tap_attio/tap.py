@@ -10,12 +10,16 @@ from tap_attio.streams import (
     CompaniesStream,
     DealsStream,
     PeopleStream,
+    UsersStream,
+    WorkspacesStream,
 )
 
 STREAM_TYPES = [
     CompaniesStream,
     DealsStream,
     PeopleStream,
+    UsersStream,
+    WorkspacesStream,
 ]
 
 
