@@ -42,7 +42,7 @@ class AttioStream(RESTStream[int]):
     @override
     @property
     def url_base(self) -> str:
-        return (self.config.get("api_url") or "https://api.attio.com/v2").rstrip("/")
+        return (self.config.get("api_base_url") or "https://api.attio.com/v2").rstrip("/")
 
     @override
     @cached_property

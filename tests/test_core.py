@@ -39,7 +39,11 @@ def make_response(request, payload, status=200):
     return response
 
 
-def test_full_refresh_emits_paginated_records(monkeypatch, capsys):
+@pytest.mark.parametrize(
+    ("base_url_config", "expected_host"),
+    [({}, "api.attio.com"), ({"api_base_url": "https://attio.example/v2/"}, "attio.example")],
+)
+def test_full_refresh_emits_paginated_records(monkeypatch, capsys, base_url_config, expected_host):
     """Run all three streams through the SDK and inspect the Singer output."""
     attributes = {"custom_field": [{"attribute_type": "text", "value": "Example"}]}
     paths = {f"/v2/objects/{name}/records/query": name for name in ("companies", "deals", "people")}
@@ -50,7 +54,7 @@ def test_full_refresh_emits_paginated_records(monkeypatch, capsys):
         assert request.method == "POST"
         assert request.headers["Authorization"] == "Bearer placeholder"
         url = urlsplit(request.url)
-        assert url.netloc == "api.attio.com" and not url.query
+        assert url.netloc == expected_host and not url.query
         stream = paths[url.path]
         payload = json.loads(request.body)
         assert payload.keys() == {"limit", "offset"}
@@ -73,7 +77,14 @@ def test_full_refresh_emits_paginated_records(monkeypatch, capsys):
         return make_response(request, {"data": rows})
 
     monkeypatch.setattr(requests.Session, "send", send)
-    tap = TapAttio(config={**SAMPLE_CONFIG, "start_date": "2026-01-01T00:00:00Z"})
+    tap = TapAttio(
+        config={
+            **SAMPLE_CONFIG,
+            "start_date": "2026-01-01T00:00:00Z",
+            "api_url": "https://hotglue.example/v2/entity/auth",
+            **base_url_config,
+        }
+    )
     tap.sync_all()
 
     messages = [json.loads(line) for line in capsys.readouterr().out.splitlines()]

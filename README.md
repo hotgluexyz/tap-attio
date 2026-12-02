@@ -39,7 +39,7 @@ token.
 | Setting | Required | Default | Meaning |
 | --- | --- | --- | --- |
 | `access_token` | Yes | — | Sensitive workspace access token issued by Attio OAuth |
-| `api_url` | No | `https://api.attio.com/v2` | Attio API base URL |
+| `api_base_url` | No | `https://api.attio.com/v2` | Attio API base URL |
 | `start_date` | No | `2000-01-01T00:00:00Z` | Accepted from Hotglue config. Full-table streams read all records. |
 
 Set `TAP_ATTIO_ACCESS_TOKEN` using your secret manager or process environment,

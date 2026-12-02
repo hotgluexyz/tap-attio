@@ -32,7 +32,7 @@ class TapAttio(Tap):
             default="2000-01-01T00:00:00Z",
         ),
         th.Property(
-            "api_url",
+            "api_base_url",
             th.StringType,
             description="Base URL for the Attio API",
             default="https://api.attio.com/v2",
