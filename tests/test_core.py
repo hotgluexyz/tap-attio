@@ -1,0 +1,125 @@
+"""Test discovery and sync without a live Attio workspace."""
+
+import json
+from email.utils import formatdate
+from urllib.parse import urlsplit
+
+import pytest
+import requests
+from hotglue_singer_sdk.testing import get_standard_tap_tests
+
+from tap_attio.client import AttioStream
+from tap_attio.tap import TapAttio
+
+SAMPLE_CONFIG = {
+    "access_token": "placeholder",
+}
+
+# The SDK's connection test makes live HTTP calls.
+_STANDARD_TESTS = [
+    t
+    for t in get_standard_tap_tests(TapAttio, config=SAMPLE_CONFIG)
+    if getattr(t, "__name__", "") != "_test_stream_connections"
+]
+
+
+@pytest.mark.parametrize("test_func", _STANDARD_TESTS)
+def test_standard(test_func):
+    """Run built-in SDK tap tests (CLI output and catalog discovery)."""
+    test_func()
+
+
+def make_response(request, payload, status=200):
+    """Build a response with the attributes the SDK uses during a sync."""
+    response = requests.Response()
+    response.request = request
+    response.url = request.url
+    response.status_code = status
+    response._content = json.dumps(payload).encode()
+    return response
+
+
+def test_full_refresh_emits_paginated_records(monkeypatch, capsys):
+    """Run all three streams through the SDK and inspect the Singer output."""
+    attributes = {"custom_field": [{"attribute_type": "text", "value": "Example"}]}
+    paths = {f"/v2/objects/{name}/records/query": name for name in ("companies", "deals", "people")}
+    offsets = {name: [] for name in paths.values()}
+    monkeypatch.setattr(AttioStream, "page_size", 2)
+
+    def send(session, request, **kwargs):
+        assert request.method == "POST"
+        assert request.headers["Authorization"] == "Bearer placeholder"
+        url = urlsplit(request.url)
+        assert url.netloc == "api.attio.com" and not url.query
+        stream = paths[url.path]
+        payload = json.loads(request.body)
+        assert payload.keys() == {"limit", "offset"}
+        assert payload["limit"] == 2
+        offset = payload["offset"]
+        offsets[stream].append(offset)
+        rows = [
+            {
+                "id": {
+                    "record_id": f"{stream}-{index}",
+                    "workspace_id": "workspace-id",
+                    "object_id": f"{stream}-id",
+                },
+                "created_at": "2022-11-21T13:22:49.061281000Z",
+                "web_url": f"https://app.attio.com/example/{stream}/{index}",
+                "values": attributes,
+            }
+            for index in range(offset, min(offset + 2, 3))
+        ]
+        return make_response(request, {"data": rows})
+
+    monkeypatch.setattr(requests.Session, "send", send)
+    tap = TapAttio(config={**SAMPLE_CONFIG, "start_date": "2026-01-01T00:00:00Z"})
+    tap.sync_all()
+
+    messages = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    for name, requested_offsets in offsets.items():
+        assert requested_offsets == [0, 2]
+        assert tap.streams[name].replication_method == "FULL_TABLE"
+        (schema,) = [m for m in messages if m["type"] == "SCHEMA" and m["stream"] == name]
+        assert schema["key_properties"] == ["id"]
+        assert not schema.get("bookmark_properties")
+        records = [m["record"] for m in messages if m["type"] == "RECORD" and m["stream"] == name]
+        assert [row["id"] for row in records] == [f"{name}-{index}" for index in range(3)]
+        for row in records:
+            assert row["workspace_id"] == "workspace-id"
+            assert row["object_id"] == f"{name}-id"
+            assert row["values"] == attributes
+
+
+@pytest.mark.parametrize(
+    ("retry_after", "expected_wait"),
+    [
+        (formatdate(1_700_000_006, usegmt=True), 6),
+        ("4", 4),
+        (formatdate(1_699_999_999, usegmt=True), 1),
+        ("invalid", 1),
+        (None, 1),
+    ],
+)
+def test_sync_retries_rate_limited_page(monkeypatch, retry_after, expected_wait):
+    """Retry the same page after the server delay or the SDK's default delay."""
+    waits = []
+    requests_sent = []
+    monkeypatch.setattr("tap_attio.client.time.time", lambda: 1_700_000_000)
+    monkeypatch.setattr("tap_attio.client.time.sleep", waits.append)
+    monkeypatch.setattr("backoff._jitter.random.uniform", lambda start, end: 1)
+
+    def send(session, request, **kwargs):
+        requests_sent.append(json.loads(request.body))
+        if len(requests_sent) == 1:
+            response = make_response(request, {"code": "rate_limit_exceeded"}, status=429)
+            if retry_after is not None:
+                response.headers["Retry-After"] = retry_after
+            return response
+        return make_response(request, {"data": []})
+
+    monkeypatch.setattr(requests.Session, "send", send)
+    stream = TapAttio(config=SAMPLE_CONFIG).streams["companies"]
+    assert list(stream.get_records(None)) == []
+    assert requests_sent == [{"limit": 500, "offset": 0}] * 2
+    assert sum(waits) == pytest.approx(expected_wait)

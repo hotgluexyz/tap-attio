@@ -1,0 +1,45 @@
+send_anonymous_usage_stats: true
+project_id: "tap-attio"
+default_environment: test
+requires_meltano: ">=4.0"
+environments:
+- name: test
+plugins:
+  extractors:
+  - name: "tap-attio"
+    namespace: "tap_attio"
+    pip_url: -e .
+    capabilities:
+    - state
+    - catalog
+    - discover
+    - about
+    - stream-maps
+    - structured-logging
+
+    settings:
+    - name: access_token
+      label: OAuth Access Token
+      description: Attio workspace access token issued by the OAuth authorization code flow
+      sensitive: true
+
+    - name: start_date
+      kind: date_iso8601
+      label: Start Date
+      description: Start date accepted from Hotglue config. Full-refresh streams read all records.
+
+    - name: api_url
+      label: API URL
+      description: Base URL for the Attio API
+
+    settings_group_validation:
+    - [access_token]
+
+    config:
+      start_date: '2000-01-01T00:00:00Z'
+      api_url: https://api.attio.com/v2
+
+  loaders:
+  - name: target-jsonl
+    variant: andyh1203
+    pip_url: target-jsonl
