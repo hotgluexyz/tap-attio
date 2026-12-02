@@ -30,9 +30,18 @@ class TapAttio(Tap):
 
     config_jsonschema = th.PropertiesList(
         th.Property(
+            "full_table",
+            th.BooleanType,
+            default=True,
+            description=(
+                "Full snapshots for record edits in values; set false for "
+                "incremental extraction on created_at"
+            ),
+        ),
+        th.Property(
             "start_date",
             th.DateTimeType,
-            description="Start date accepted from Hotglue config. Full-refresh streams read all records.",
+            description="Earliest created_at when full_table is false",
             default="2000-01-01T00:00:00Z",
         ),
         th.Property(

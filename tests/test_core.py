@@ -129,13 +129,64 @@ def test_full_refresh_emits_paginated_records(
         assert tap.streams[name].replication_method == "FULL_TABLE"
         (schema,) = [m for m in messages if m["type"] == "SCHEMA" and m["stream"] == name]
         assert schema["key_properties"] == ["id"]
-        assert not schema.get("bookmark_properties")
+        assert schema.get("bookmark_properties") == ["created_at"]
         records = [m["record"] for m in messages if m["type"] == "RECORD" and m["stream"] == name]
         assert [row["id"] for row in records] == [f"{name}-{index}" for index in range(3)]
         for row in records:
             assert row["workspace_id"] == "workspace-id"
             assert row["object_id"] == f"{name}-id"
             assert row["values"] == stream_values.get(name, default_values)
+
+
+def test_incremental_created_at_filters_from_start_date(monkeypatch, capsys):
+    """created_at incremental sync filters from start_date and pages with offset."""
+    requests_sent = []
+    monkeypatch.setattr(AttioStream, "page_size", 2)
+
+    def send(session, request, **kwargs):
+        payload = json.loads(request.body)
+        requests_sent.append(payload)
+        offset = payload["offset"]
+        rows = [
+            {
+                "id": {
+                    "record_id": f"companies-{index}",
+                    "workspace_id": "workspace-id",
+                    "object_id": "companies-id",
+                },
+                "created_at": "2026-02-01T12:00:00.000000000Z",
+                "web_url": f"https://app.attio.com/example/companies/{index}",
+                "values": {},
+            }
+            for index in range(offset, min(offset + 2, 1))
+        ]
+        return make_response(request, {"data": rows})
+
+    monkeypatch.setattr(requests.Session, "send", send)
+    config = {
+        **SAMPLE_CONFIG,
+        "full_table": False,
+        "start_date": "2026-01-01T00:00:00Z",
+    }
+    catalog = TapAttio(config=config).catalog_dict
+    catalog["streams"] = [
+        entry for entry in catalog["streams"] if entry["tap_stream_id"] == "companies"
+    ]
+
+    tap = TapAttio(config=config, catalog=catalog)
+    tap.sync_all()
+
+    assert requests_sent == [
+        {
+            "limit": 2,
+            "offset": 0,
+            "filter": {
+                "created_at": {"value": {"$gte": "2026-01-01T00:00:00Z"}},
+            },
+            "sorts": [{"direction": "asc", "attribute": "created_at"}],
+        }
+    ]
+    assert tap.streams["companies"].replication_method == "INCREMENTAL"
 
 
 @pytest.mark.parametrize(

@@ -7,7 +7,9 @@ import time
 from datetime import timezone
 from email.utils import parsedate_to_datetime
 from functools import cached_property
+from typing import Any
 
+import pendulum
 import requests
 from hotglue_singer_sdk.authenticators import BearerTokenAuthenticator
 from hotglue_singer_sdk.exceptions import RetriableAPIError
@@ -30,14 +32,28 @@ def _retry_after_seconds(value: str) -> float:
     return max(0, retry_at.timestamp() - time.time())
 
 
+def _format_created_at_filter(value: Any) -> str:
+    """Format a Singer start time for Attio ``created_at`` filters (UTC, ``Z`` suffix)."""
+    parsed = pendulum.instance(value).in_timezone("UTC")
+    base = parsed.strftime("%Y-%m-%dT%H:%M:%S")
+    if parsed.microsecond:
+        frac = f"{parsed.microsecond:06d}".rstrip("0")
+        return f"{base}.{frac}Z"
+    return f"{base}Z"
+
+
 class AttioStream(RESTStream[int]):
-    """Full-refresh stream for records in an Attio object."""
+    """Attio object records; full snapshots by default, optional created_at incremental."""
 
     rest_method = "POST"
     records_jsonpath = "$.data[*]"
     primary_keys = ["id"]
-    replication_key = None
+    replication_key = "created_at"
     page_size = 500
+
+    @property
+    def replication_method(self) -> str:
+        return "FULL_TABLE" if self.config.get("full_table", True) else super().replication_method
 
     @override
     @property
@@ -51,7 +67,20 @@ class AttioStream(RESTStream[int]):
 
     @override
     def prepare_request_payload(self, context: dict | None, next_page_token: int | None) -> dict:
-        return {"limit": self.page_size, "offset": next_page_token or 0}
+        payload: dict[str, Any] = {
+            "limit": self.page_size,
+            "offset": next_page_token or 0,
+        }
+        if self.replication_method != "INCREMENTAL":
+            return payload
+
+        start = self.get_starting_timestamp(context)
+        if start is not None:
+            payload["filter"] = {
+                "created_at": {"value": {"$gte": _format_created_at_filter(start)}},
+            }
+            payload["sorts"] = [{"direction": "asc", "attribute": "created_at"}]
+        return payload
 
     @override
     def get_next_page_token(

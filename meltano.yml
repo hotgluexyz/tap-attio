@@ -23,10 +23,15 @@ plugins:
       description: Attio workspace access token issued by the OAuth authorization code flow
       sensitive: true
 
+    - name: full_table
+      kind: boolean
+      label: Full Table
+      description: Full snapshots for record edits; false enables created_at incremental sync
+
     - name: start_date
       kind: date_iso8601
       label: Start Date
-      description: Start date accepted from Hotglue config. Full-refresh streams read all records.
+      description: Earliest created_at when full_table is false
 
     - name: api_base_url
       label: Attio API Base URL
@@ -36,6 +41,7 @@ plugins:
     - [access_token]
 
     config:
+      full_table: true
       start_date: '2000-01-01T00:00:00Z'
       api_base_url: https://api.attio.com/v2
 
