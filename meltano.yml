@@ -23,15 +23,15 @@ plugins:
       description: Attio workspace access token issued by the OAuth authorization code flow
       sensitive: true
 
-    - name: full_table
+    - name: use_created_at_as_replication_key
       kind: boolean
-      label: Full Table
-      description: Full snapshots for record edits; false enables created_at incremental sync
+      label: Sync new records only
+      description: Sync incrementally by created_at. Edits to older records are skipped.
 
     - name: start_date
       kind: date_iso8601
       label: Start Date
-      description: Earliest created_at when full_table is false
+      description: Earliest created_at when use_created_at_as_replication_key is true
 
     - name: api_base_url
       label: Attio API Base URL
@@ -41,7 +41,7 @@ plugins:
     - [access_token]
 
     config:
-      full_table: true
+      use_created_at_as_replication_key: false
       start_date: '2000-01-01T00:00:00Z'
       api_base_url: https://api.attio.com/v2
 

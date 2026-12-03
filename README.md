@@ -18,15 +18,15 @@ attributes on the selected object. For `workspaces`, the top-level
 `workspace_id` identifies the Attio workspace. The ID of the workspace record
 in your product data is in `values.workspace_id`.
 
-By default (`full_table: true`), streams reread every record on each job so
-attribute edits in `values` are included. Attio does not expose `updated_at` on
-records.
+By default, streams reread every record on each job so attribute edits in
+`values` are included. Attio does not expose `updated_at` on records.
 
-To sync **new records only**, set `full_table` to `false` (same pattern as
-`tap-akeneo`). The tap filters with `created_at >=` the Singer bookmark or
-`start_date`, then pages with Attio's documented `limit` and `offset` on
-`POST /v2/objects/{object}/records/query`. Incremental mode does not pick up
-changes to existing records.
+To sync by creation time, set `use_created_at_as_replication_key` to `true`.
+The tap uses the later of `start_date` and the stream's Singer bookmark as an
+inclusive `created_at` cutoff. It rereads records at the bookmark timestamp.
+Edits to older records fall outside the window. The tap pages with Attio's
+documented `limit` and `offset` on `POST /v2/objects/{object}/records/query`.
+
 Enable Deals, Users, or Workspaces in Attio before selecting the corresponding
 stream. Attio's Free plan allows one of those objects alongside Companies and
 People.
@@ -53,13 +53,8 @@ token.
 | --- | --- | --- | --- |
 | `access_token` | Yes | — | Sensitive workspace access token issued by Attio OAuth |
 | `api_base_url` | No | `https://api.attio.com/v2` | Attio API base URL |
-| `full_table` | No | `true` | `false` enables `created_at` incremental sync |
-| `start_date` | No | `2000-01-01T00:00:00Z` | Lower bound for `created_at` when `full_table` is `false` |
-
-Set `full_table` in JSON config (for example `.secrets/config.json`). The SDK
-reads environment variables as strings, so `TAP_ATTIO_FULL_TABLE=false` with
-`--config=ENV` fails schema validation and the tap keeps the default full-table
-mode. Hotglue jobs pass JSON config and are unaffected.
+| `use_created_at_as_replication_key` | No | `false` | `true` enables `created_at` incremental sync |
+| `start_date` | No | `2000-01-01T00:00:00Z` | Lower bound for `created_at` when incremental sync is enabled |
 
 Set `TAP_ATTIO_ACCESS_TOKEN` using your secret manager or process environment,
 or pass a JSON config with `--config`. Other optional environment settings are in
@@ -71,16 +66,17 @@ From this directory, discover the catalog using the tap's local schemas.
 
 ```bash
 mkdir -p .secrets
-# Put access_token and optional full_table/start_date in config.json (see table above).
+# Put access_token and any optional settings in config.json (see table above).
 .venv/bin/tap-attio --config .secrets/config.json --discover > .secrets/catalog.json
 ```
 
 Select the streams and fields you need in the catalog. Select Deals, Users, or
 Workspaces only if the corresponding object is enabled. Then run the sync.
 
-After changing `full_table` to `false`, run discover again so the catalog shows
-`INCREMENTAL` and includes `created_at` as a bookmark field. Reusing a catalog
-from a full-table discover can leave stale stream metadata.
+After setting `use_created_at_as_replication_key` to `true`, run discover again
+so the catalog shows `INCREMENTAL` and includes `created_at` as a bookmark
+field. Reusing a catalog from a full-table discover can leave stale stream
+metadata.
 
 Incremental sync needs `created_at` on each record for Singer bookmarks. Hotglue
 selected catalogs mark it automatic; if you edit a catalog by hand, keep

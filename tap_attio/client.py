@@ -53,7 +53,9 @@ class AttioStream(RESTStream[int]):
 
     @property
     def replication_method(self) -> str:
-        return "FULL_TABLE" if self.config.get("full_table", True) else super().replication_method
+        if self.config.get("use_created_at_as_replication_key", False):
+            return super().replication_method
+        return "FULL_TABLE"
 
     @override
     @property

@@ -30,18 +30,15 @@ class TapAttio(Tap):
 
     config_jsonschema = th.PropertiesList(
         th.Property(
-            "full_table",
+            "use_created_at_as_replication_key",
             th.BooleanType,
-            default=True,
-            description=(
-                "Full snapshots for record edits in values; set false for "
-                "incremental extraction on created_at"
-            ),
+            default=False,
+            description="Sync incrementally by created_at. Edits to older records are skipped.",
         ),
         th.Property(
             "start_date",
             th.DateTimeType,
-            description="Earliest created_at when full_table is false",
+            description="Earliest created_at when use_created_at_as_replication_key is true",
             default="2000-01-01T00:00:00Z",
         ),
         th.Property(

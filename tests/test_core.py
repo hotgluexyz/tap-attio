@@ -165,7 +165,7 @@ def test_incremental_created_at_filters_from_start_date(monkeypatch, capsys):
     monkeypatch.setattr(requests.Session, "send", send)
     config = {
         **SAMPLE_CONFIG,
-        "full_table": False,
+        "use_created_at_as_replication_key": True,
         "start_date": "2026-01-01T00:00:00Z",
     }
     catalog = TapAttio(config=config).catalog_dict
