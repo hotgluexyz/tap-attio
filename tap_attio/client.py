@@ -13,7 +13,9 @@ import pendulum
 import requests
 from hotglue_singer_sdk.authenticators import BearerTokenAuthenticator
 from hotglue_singer_sdk.exceptions import RetriableAPIError
+from hotglue_singer_sdk.plugin_base import PluginBase
 from hotglue_singer_sdk.streams import RESTStream
+from singer import Schema
 from typing_extensions import override
 
 
@@ -47,9 +49,18 @@ class AttioStream(RESTStream[int]):
 
     rest_method = "POST"
     records_jsonpath = "$.data[*]"
-    primary_keys = ["id"]
     replication_key = "created_at"
     page_size = 500
+
+    def __init__(
+        self,
+        tap: PluginBase,
+        name: str | None = None,
+        schema: dict[str, Any] | Schema | None = None,
+        path: str | None = None,
+    ) -> None:
+        super().__init__(tap=tap, name=name, schema=schema, path=path)
+        self.primary_keys = ["id"]
 
     @property
     def replication_method(self) -> str:
