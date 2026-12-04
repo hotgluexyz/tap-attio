@@ -14,6 +14,7 @@ import pendulum
 import requests
 from hotglue_singer_sdk.authenticators import BearerTokenAuthenticator
 from hotglue_singer_sdk.exceptions import RetriableAPIError
+from hotglue_singer_sdk.helpers._singer import Catalog
 from hotglue_singer_sdk.plugin_base import PluginBase
 from hotglue_singer_sdk.streams import RESTStream
 from singer import Schema
@@ -59,7 +60,7 @@ class AttioStream(RESTStream[Union[int, _IncrementalPageToken]]):  # noqa: UP007
 
     rest_method = "POST"
     records_jsonpath = "$.data[*]"
-    replication_key = "created_at"
+    replication_key: str | None = None
     page_size = 500
 
     def __init__(
@@ -71,12 +72,18 @@ class AttioStream(RESTStream[Union[int, _IncrementalPageToken]]):  # noqa: UP007
     ) -> None:
         super().__init__(tap=tap, name=name, schema=schema, path=path)
         self.primary_keys = ["id"]
-
-    @property
-    def replication_method(self) -> str:
         if self.config.get("use_created_at_as_replication_key", False):
-            return super().replication_method
-        return "FULL_TABLE"
+            self.replication_key = "created_at"
+
+    @override
+    def apply_catalog(self, catalog: Catalog) -> None:
+        configured_key = self.replication_key
+        super().apply_catalog(catalog)
+        # The catalog supplies field selection and may contain an older replication mode.
+        self.forced_replication_method = None
+        self.replication_key = configured_key
+        if configured_key:
+            self.metadata[("properties", configured_key)].selected = True
 
     @override
     @property

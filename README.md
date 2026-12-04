@@ -75,15 +75,9 @@ mkdir -p .secrets
 Select the streams and fields you need in the catalog. Select Deals, Users, or
 Workspaces only if the corresponding object is enabled. Then run the sync.
 
-After setting `use_created_at_as_replication_key` to `true`, run discover again
-so the catalog shows `INCREMENTAL` and includes `created_at` as a bookmark
-field. Reusing a catalog from a full-table discover can leave stale stream
-metadata.
-
-Incremental sync needs `created_at` on each record for Singer bookmarks. Hotglue
-selected catalogs mark it automatic; if you edit a catalog by hand, keep
-`created_at` selected or the tap can raise `KeyError: 'created_at'` after the
-first record.
+You can change `use_created_at_as_replication_key` and reuse the same catalog.
+The tap includes `created_at` automatically as a bookmark field in incremental
+mode.
 
 ```bash
 .venv/bin/tap-attio --config .secrets/config.json --catalog .secrets/catalog.json > .secrets/data.singer

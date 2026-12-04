@@ -116,6 +116,7 @@ def test_full_refresh_emits_paginated_records(
     }
     catalog = TapAttio(config=config).catalog_dict
     assert {entry["tap_stream_id"] for entry in catalog["streams"]} == set(ALL_STREAMS)
+    assert all(entry.get("replication_key") is None for entry in catalog["streams"])
     catalog["streams"] = [
         entry for entry in catalog["streams"] if entry["tap_stream_id"] in catalog_streams
     ]
@@ -129,7 +130,8 @@ def test_full_refresh_emits_paginated_records(
         assert tap.streams[name].replication_method == "FULL_TABLE"
         (schema,) = [m for m in messages if m["type"] == "SCHEMA" and m["stream"] == name]
         assert schema["key_properties"] == ["id"]
-        assert schema.get("bookmark_properties") == ["created_at"]
+        assert not schema.get("bookmark_properties")
+        assert "created_at" in schema["schema"]["properties"]
         records = [m["record"] for m in messages if m["type"] == "RECORD" and m["stream"] == name]
         assert [row["id"] for row in records] == [f"{name}-{index}" for index in range(3)]
         for row in records:
@@ -227,8 +229,9 @@ def test_incremental_created_at_pagination(
     assert state["bookmarks"]["companies"]["replication_key_value"] == rows[-1]["created_at"]
 
 
-def test_incremental_created_at_filters_from_start_date(monkeypatch, capsys):
-    """created_at incremental sync filters from start_date with offset 0."""
+@pytest.mark.parametrize("discover_incremental", [True, False], ids=["incremental", "full-table"])
+def test_incremental_created_at_filters_from_start_date(monkeypatch, capsys, discover_incremental):
+    """Filter from start_date even when reusing a full-table catalog."""
     requests_sent = []
     monkeypatch.setattr(AttioStream, "page_size", 2)
 
@@ -259,10 +262,15 @@ def test_incremental_created_at_filters_from_start_date(monkeypatch, capsys):
         "use_created_at_as_replication_key": True,
         "start_date": "2026-01-01T00:00:00Z",
     }
-    catalog = TapAttio(config=config).catalog_dict
-    catalog["streams"] = [
-        entry for entry in catalog["streams"] if entry["tap_stream_id"] == "companies"
-    ]
+    discovery_config = {**config, "use_created_at_as_replication_key": discover_incremental}
+    catalog = TapAttio(config=discovery_config).catalog_dict
+    (companies,) = [entry for entry in catalog["streams"] if entry["tap_stream_id"] == "companies"]
+    catalog["streams"] = [companies]
+    if not discover_incremental:
+        assert companies["replication_method"] == "FULL_TABLE"
+        for entry in companies["metadata"]:
+            if entry["breadcrumb"] in (["properties", "created_at"], ["properties", "web_url"]):
+                entry["metadata"]["selected"] = False
 
     tap = TapAttio(config=config, catalog=catalog)
     tap.sync_all()
@@ -287,6 +295,15 @@ def test_incremental_created_at_filters_from_start_date(monkeypatch, capsys):
         },
     ]
     assert tap.streams["companies"].replication_method == "INCREMENTAL"
+    messages = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    (schema,) = [m for m in messages if m["type"] == "SCHEMA"]
+    assert schema["bookmark_properties"] == ["created_at"]
+    (record,) = [m["record"] for m in messages if m["type"] == "RECORD"]
+    assert record["created_at"] == "2026-02-01T12:00:00.000000000Z"
+    if not discover_incremental:
+        assert "web_url" not in record
+    state = [m["value"] for m in messages if m["type"] == "STATE"][-1]
+    assert state["bookmarks"]["companies"]["replication_key_value"] == record["created_at"]
 
 
 @pytest.mark.parametrize(
