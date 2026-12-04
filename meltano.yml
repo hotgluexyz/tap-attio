@@ -23,21 +23,27 @@ plugins:
       description: Attio workspace access token issued by the OAuth authorization code flow
       sensitive: true
 
+    - name: use_created_at_as_replication_key
+      kind: boolean
+      label: Sync new records only
+      description: Sync incrementally by created_at. Edits to older records are skipped.
+
     - name: start_date
       kind: date_iso8601
       label: Start Date
-      description: Start date accepted from Hotglue config. Full-refresh streams read all records.
+      description: Earliest created_at when use_created_at_as_replication_key is true
 
-    - name: api_url
-      label: API URL
+    - name: api_base_url
+      label: Attio API Base URL
       description: Base URL for the Attio API
 
     settings_group_validation:
     - [access_token]
 
     config:
+      use_created_at_as_replication_key: false
       start_date: '2000-01-01T00:00:00Z'
-      api_url: https://api.attio.com/v2
+      api_base_url: https://api.attio.com/v2
 
   loaders:
   - name: target-jsonl

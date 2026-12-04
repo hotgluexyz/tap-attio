@@ -42,3 +42,19 @@ class DealsStream(AttioStream):
     name = "deals"
     path = "/objects/deals/records/query"
     schema = RECORD_SCHEMA
+
+
+class UsersStream(AttioStream):
+    """Records from Attio's Users object."""
+
+    name = "users"
+    path = "/objects/users/records/query"
+    schema = RECORD_SCHEMA
+
+
+class WorkspacesStream(AttioStream):
+    """Records from Attio's Workspaces object."""
+
+    name = "workspaces"
+    path = "/objects/workspaces/records/query"
+    schema = RECORD_SCHEMA
