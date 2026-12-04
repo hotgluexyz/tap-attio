@@ -24,8 +24,10 @@ By default, streams reread every record on each job so attribute edits in
 To sync by creation time, set `use_created_at_as_replication_key` to `true`.
 The tap uses the later of `start_date` and the stream's Singer bookmark as an
 inclusive `created_at` cutoff. It rereads records at the bookmark timestamp.
-Edits to older records fall outside the window. The tap pages with Attio's
-documented `limit` and `offset` on `POST /v2/objects/{object}/records/query`.
+Edits to older records fall outside the window. Incremental sync keeps offset
+at zero and continues from the last `created_at` returned. Each page excludes
+IDs already read at that timestamp, so deletions cannot shift surviving
+records past the next page. Full-table sync uses offset pagination.
 
 Enable Deals, Users, or Workspaces in Attio before selecting the corresponding
 stream. Attio's Free plan allows one of those objects alongside Companies and
@@ -86,6 +88,10 @@ first record.
 ```bash
 .venv/bin/tap-attio --config .secrets/config.json --catalog .secrets/catalog.json > .secrets/data.singer
 ```
+
+For subsequent local incremental runs, save the final Singer `STATE` message's
+`value` as a JSON file after the downstream load succeeds. Add
+`--state .secrets/state.json` to the sync command to resume from that file.
 
 HTTP 429 retries honor both the HTTP-date and delay-in-seconds forms of
 `Retry-After`. A missing or invalid header uses the SDK's backoff. Keep local

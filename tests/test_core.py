@@ -138,14 +138,105 @@ def test_full_refresh_emits_paginated_records(
             assert row["values"] == stream_values.get(name, default_values)
 
 
+@pytest.mark.parametrize(
+    ("timestamps", "delete_first_record", "short_page", "expected_exclusions"),
+    [
+        pytest.param([0, 1, 2, 3], True, None, [["b"], ["d"]], id="distinct-timestamps-deletion"),
+        pytest.param([0, 0, 1], False, None, [["a", "b"], ["c"]], id="exactly-one-page-of-ties"),
+        pytest.param(
+            [0, 0, 0, 0, 1],
+            True,
+            None,
+            [["a", "b"], ["a", "b", "c", "d"], ["e"]],
+            id="tied-pages-deletion",
+        ),
+        pytest.param(
+            [0, 1, 1, 1, 2], False, 2, [["b"], ["b", "c"], ["e"]], id="short-page-of-ties"
+        ),
+    ],
+)
+def test_incremental_created_at_pagination(
+    monkeypatch, capsys, timestamps, delete_first_record, short_page, expected_exclusions
+):
+    """Page through surviving records while carrying exclusions only at the boundary."""
+    rows = [
+        {
+            "id": {
+                "record_id": record_id,
+                "workspace_id": "workspace-id",
+                "object_id": "companies-id",
+            },
+            "created_at": f"2026-02-01T12:00:{seconds:02d}.000000000Z",
+            "values": {},
+        }
+        for record_id, seconds in zip("abcde", timestamps)
+    ]
+    requests_sent = []
+    exclusions = []
+    monkeypatch.setattr(AttioStream, "page_size", 2)
+
+    def send(session, request, **kwargs):
+        payload = json.loads(request.body)
+        assert payload["offset"] == 0
+        assert payload["sorts"] == [{"direction": "asc", "attribute": "created_at"}]
+        requests_sent.append(payload)
+        timestamp_filter = payload["filter"]
+        excluded_ids = []
+        if len(requests_sent) > 1:
+            timestamp_filter, exclude_filter = payload["filter"]["$and"]
+            excluded_ids = exclude_filter["$not"]["record_id"]["$in"]
+            exclusions.append(excluded_ids)
+
+        source = rows[1:] if delete_first_record and len(requests_sent) > 1 else rows
+        cutoff = timestamp_filter["created_at"]["value"]["$gte"]
+        eligible = [
+            row
+            for row in source
+            if row["created_at"] >= cutoff and row["id"]["record_id"] not in excluded_ids
+        ]
+        page_limit = 1 if len(requests_sent) == short_page else payload["limit"]
+        return make_response(request, {"data": eligible[:page_limit]})
+
+    monkeypatch.setattr(requests.Session, "send", send)
+    config = {
+        **SAMPLE_CONFIG,
+        "use_created_at_as_replication_key": True,
+        "start_date": "2026-01-01T00:00:00Z",
+    }
+    catalog = TapAttio(config=config).catalog_dict
+    catalog["streams"] = [
+        entry for entry in catalog["streams"] if entry["tap_stream_id"] == "companies"
+    ]
+
+    tap = TapAttio(config=config, catalog=catalog)
+    tap.sync_all()
+
+    assert requests_sent[0]["filter"] == {
+        "created_at": {"value": {"$gte": "2026-01-01T00:00:00Z"}},
+    }
+    assert exclusions == expected_exclusions
+    timestamps_by_id = {row["id"]["record_id"]: row["created_at"] for row in rows}
+    for request, excluded_ids in zip(requests_sent[1:], exclusions):
+        cutoff = request["filter"]["$and"][0]["created_at"]["value"]["$gte"]
+        assert {timestamps_by_id[record_id] for record_id in excluded_ids} == {cutoff}
+
+    messages = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    records = [m["record"] for m in messages if m["type"] == "RECORD"]
+    assert [record["id"] for record in records] == list(timestamps_by_id)
+    state = [m["value"] for m in messages if m["type"] == "STATE"][-1]
+    assert state["bookmarks"]["companies"]["replication_key_value"] == rows[-1]["created_at"]
+
+
 def test_incremental_created_at_filters_from_start_date(monkeypatch, capsys):
-    """created_at incremental sync filters from start_date and pages with offset."""
+    """created_at incremental sync filters from start_date with offset 0."""
     requests_sent = []
     monkeypatch.setattr(AttioStream, "page_size", 2)
 
     def send(session, request, **kwargs):
         payload = json.loads(request.body)
         requests_sent.append(payload)
+        if "$and" in payload["filter"]:
+            return make_response(request, {"data": []})
         offset = payload["offset"]
         rows = [
             {
@@ -180,11 +271,20 @@ def test_incremental_created_at_filters_from_start_date(monkeypatch, capsys):
         {
             "limit": 2,
             "offset": 0,
+            "filter": {"created_at": {"value": {"$gte": "2026-01-01T00:00:00Z"}}},
+            "sorts": [{"direction": "asc", "attribute": "created_at"}],
+        },
+        {
+            "limit": 2,
+            "offset": 0,
             "filter": {
-                "created_at": {"value": {"$gte": "2026-01-01T00:00:00Z"}},
+                "$and": [
+                    {"created_at": {"value": {"$gte": "2026-02-01T12:00:00.000000000Z"}}},
+                    {"$not": {"record_id": {"$in": ["companies-0"]}}},
+                ],
             },
             "sorts": [{"direction": "asc", "attribute": "created_at"}],
-        }
+        },
     ]
     assert tap.streams["companies"].replication_method == "INCREMENTAL"
 

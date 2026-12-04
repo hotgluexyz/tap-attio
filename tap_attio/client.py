@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import time
+from dataclasses import dataclass
 from datetime import timezone
 from email.utils import parsedate_to_datetime
 from functools import cached_property
@@ -44,7 +45,15 @@ def _format_created_at_filter(value: Any) -> str:
     return f"{base}Z"
 
 
-class AttioStream(RESTStream[int]):
+@dataclass(frozen=True)
+class _IncrementalPageToken:
+    """The latest timestamp and the record IDs already seen at that timestamp."""
+
+    created_at: str
+    seen_ids: frozenset[str]
+
+
+class AttioStream(RESTStream[int | _IncrementalPageToken]):
     """Attio object records; full snapshots by default, optional created_at incremental."""
 
     rest_method = "POST"
@@ -79,29 +88,58 @@ class AttioStream(RESTStream[int]):
         return BearerTokenAuthenticator(self, token=self.config["access_token"])
 
     @override
-    def prepare_request_payload(self, context: dict | None, next_page_token: int | None) -> dict:
-        payload: dict[str, Any] = {
-            "limit": self.page_size,
-            "offset": next_page_token or 0,
-        }
+    def prepare_request_payload(
+        self,
+        context: dict | None,
+        next_page_token: int | _IncrementalPageToken | None,
+    ) -> dict:
+        payload: dict[str, Any] = {"limit": self.page_size, "offset": 0}
         if self.replication_method != "INCREMENTAL":
+            payload["offset"] = next_page_token if isinstance(next_page_token, int) else 0
             return payload
 
-        start = self.get_starting_timestamp(context)
-        if start is not None:
+        payload["sorts"] = [{"direction": "asc", "attribute": "created_at"}]
+        if isinstance(next_page_token, _IncrementalPageToken):
             payload["filter"] = {
-                "created_at": {"value": {"$gte": _format_created_at_filter(start)}},
+                "$and": [
+                    {"created_at": {"value": {"$gte": next_page_token.created_at}}},
+                    {"$not": {"record_id": {"$in": sorted(next_page_token.seen_ids)}}},
+                ],
             }
-            payload["sorts"] = [{"direction": "asc", "attribute": "created_at"}]
+        else:
+            start = self.get_starting_timestamp(context)
+            if start is not None:
+                payload["filter"] = {
+                    "created_at": {"value": {"$gte": _format_created_at_filter(start)}}
+                }
         return payload
 
     @override
     def get_next_page_token(
-        self, response: requests.Response, previous_token: int | None
-    ) -> int | None:
-        if len(response.json()["data"]) < self.page_size:
+        self,
+        response: requests.Response,
+        previous_token: int | _IncrementalPageToken | None,
+    ) -> int | _IncrementalPageToken | None:
+        data = response.json()["data"]
+        if self.replication_method != "INCREMENTAL":
+            if len(data) < self.page_size:
+                return None
+            previous_offset = previous_token if isinstance(previous_token, int) else 0
+            return previous_offset + self.page_size
+
+        # A short incremental page can still leave unread IDs at its boundary.
+        if not data:
             return None
-        return (previous_token or 0) + self.page_size
+        created_at = data[-1]["created_at"]
+        seen_ids = frozenset(
+            row["id"]["record_id"] for row in data if row["created_at"] == created_at
+        )
+        if (
+            isinstance(previous_token, _IncrementalPageToken)
+            and previous_token.created_at == created_at
+        ):
+            seen_ids |= previous_token.seen_ids
+        return _IncrementalPageToken(created_at=created_at, seen_ids=seen_ids)
 
     @override
     def post_process(self, row: dict, context: dict | None = None) -> dict:
