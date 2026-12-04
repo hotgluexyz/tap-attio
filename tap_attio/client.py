@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import timezone
 from email.utils import parsedate_to_datetime
 from functools import cached_property
-from typing import Any
+from typing import Any, Union
 
 import pendulum
 import requests
@@ -27,7 +27,7 @@ def _retry_after_seconds(value: str) -> float:
     except ValueError:
         try:
             retry_at = parsedate_to_datetime(value)
-        except (ValueError, OverflowError):
+        except (ValueError, TypeError, OverflowError):
             return 0
 
     if retry_at.tzinfo is None:
@@ -53,7 +53,8 @@ class _IncrementalPageToken:
     seen_ids: frozenset[str]
 
 
-class AttioStream(RESTStream[int | _IncrementalPageToken]):
+# Base classes are evaluated at import time, including on Python 3.9.
+class AttioStream(RESTStream[Union[int, _IncrementalPageToken]]):  # noqa: UP007
     """Attio object records; full snapshots by default, optional created_at incremental."""
 
     rest_method = "POST"
