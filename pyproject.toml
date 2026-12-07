@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "tap-attio"
-version = "0.0.1"
+version = "1.0.0"
 description = "`tap-attio` is a Singer tap for attio, built with the Meltano SDK for Singer Taps."
 authors = ["Hotglue"]
 keywords = [
